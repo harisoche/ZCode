@@ -40,6 +40,7 @@ import {
 } from "../scripts/sea-bundled-skill-assets.mjs";
 import {
   collectSeaTuiAssets,
+  keyringNativePackageForTarget,
   opentuiNativePackageForTarget,
   seaTuiAssetPrefix,
 } from "../scripts/sea-tui-assets.mjs";
@@ -370,6 +371,15 @@ test("maps SEA targets to OpenTUI native package names", () => {
   assert.equal(opentuiNativePackageForTarget("win-x64"), "@mbears/opentui-core-win32-x64");
 });
 
+test("maps SEA targets to keyring native binding package names", () => {
+  assert.equal(keyringNativePackageForTarget("darwin-arm64"), "@napi-rs/keyring-darwin-arm64");
+  assert.equal(keyringNativePackageForTarget("darwin-x64"), "@napi-rs/keyring-darwin-x64");
+  assert.equal(keyringNativePackageForTarget("linux-arm64"), "@napi-rs/keyring-linux-arm64-gnu");
+  assert.equal(keyringNativePackageForTarget("linux-x64"), "@napi-rs/keyring-linux-x64-gnu");
+  assert.equal(keyringNativePackageForTarget("win-arm64"), "@napi-rs/keyring-win32-arm64-msvc");
+  assert.equal(keyringNativePackageForTarget("win-x64"), "@napi-rs/keyring-win32-x64-msvc");
+});
+
 for (const fixture of [
   {
     expectedTools: [
@@ -543,6 +553,12 @@ test("includes TUI workspace runtime package assets", async () => {
     assert.equal(paths.has("node_modules/@zcode/shared/src/index.ts"), false);
     // session-control 只有子路径导出，没有 dist/index.js，仍须随 shared 打入 SEA。
     assert.equal(paths.has("node_modules/@zcode/session-control/dist/contract.js"), true);
+    // keyring 的原生绑定是 optionalDependencies；缺失时凭据解密静默失败，CLI 找不到任何模型。
+    assert.equal(paths.has("node_modules/@napi-rs/keyring/package.json"), true);
+    assert.equal(
+      paths.has("node_modules/@napi-rs/keyring-linux-x64-gnu/keyring.linux-x64-gnu.node"),
+      true,
+    );
     const zodPackages = manifest.files.filter((file) => file.path.endsWith("/zod/package.json"));
     const zodVersions = await Promise.all(
       zodPackages.map(async (file) => {
@@ -608,6 +624,16 @@ test("loads TUI from an extracted SEA runtime dependency closure", async () => {
         "--eval",
         'import assert from "node:assert/strict"; const tui = await import(process.argv[1]); assert.equal(typeof tui.runTui, "function");',
         entryUrl,
+      ],
+      { cwd: runtimeDirectory, timeout: 30000 },
+    );
+    // 只加载绑定、构造条目，不读写系统凭据库；绑定缺失时 new AsyncEntry() 会抛错。
+    await promisify(execFile)(
+      process.execPath,
+      [
+        "--eval",
+        'const { AsyncEntry } = require(process.argv[1]); new AsyncEntry("zcode-sea-test", "probe");',
+        join(runtimeDirectory, "node_modules/@napi-rs/keyring"),
       ],
       { cwd: runtimeDirectory, timeout: 30000 },
     );

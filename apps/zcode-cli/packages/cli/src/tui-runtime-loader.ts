@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { homedir, platform, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -39,8 +40,30 @@ export const loadTuiRuntime = async (): Promise<TuiRuntimeModule> => {
     return await import("@zcode/tui");
   }
 
-  const runtimeDirectory = await ensureSeaTuiRuntime(sea);
+  const runtimeDirectory = await ensureSeaTuiRuntimeOnce(sea);
   return await import(pathToFileURL(join(runtimeDirectory, packageEntryPath)).href);
+};
+
+/**
+ * SEA 主脚本按进程 cwd 解析裸模块名，import("@napi-rs/keyring") 离开含该依赖的目录就失败。
+ * 从 SEA 自带的已解包运行时（含目标平台原生绑定）加载，与 cwd 无关。
+ */
+export const loadSeaKeyringModule = async (): Promise<typeof import("@napi-rs/keyring")> => {
+  const sea = await import("node:sea");
+  const runtimeDirectory = await ensureSeaTuiRuntimeOnce(sea);
+  const require = createRequire(join(runtimeDirectory, "zcode-keyring-loader.cjs"));
+  return require("@napi-rs/keyring") as typeof import("@napi-rs/keyring");
+};
+
+// TUI 与 keyring 可能在同一进程并发请求解包；各自解包会互相删除并替换缓存目录，
+// 让已开始加载的一方读到半个目录。进程内共享一次解包，失败后允许重试。
+let seaTuiRuntimeDirectory: Promise<string> | undefined;
+const ensureSeaTuiRuntimeOnce = (sea: SeaModule): Promise<string> => {
+  seaTuiRuntimeDirectory ??= ensureSeaTuiRuntime(sea).catch((error: unknown) => {
+    seaTuiRuntimeDirectory = undefined;
+    throw error;
+  });
+  return seaTuiRuntimeDirectory;
 };
 
 const ensureSeaTuiRuntime = async (sea: SeaModule): Promise<string> => {

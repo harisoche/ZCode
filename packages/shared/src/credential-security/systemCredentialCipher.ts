@@ -74,6 +74,23 @@ export function observeCredentialKeyFailures(observer: CredentialKeyFailureObser
   return true;
 }
 
+type KeyringModule = Pick<typeof import("@napi-rs/keyring"), "AsyncEntry">;
+const defaultKeyringModuleLoader = (): Promise<KeyringModule> => import("@napi-rs/keyring");
+let keyringModuleLoader: (() => Promise<KeyringModule>) | undefined;
+
+/**
+ * Bug 原因：独立 CLI 的 SEA 主脚本按进程 cwd 解析裸模块名，import("@napi-rs/keyring") 只在
+ * 恰好位于含该依赖的目录（如 ZCode 仓库）时成功；其他目录一律 load 失败，账号 Provider
+ * 静默为空，表现为“No available models”。修复：SEA 入口在首次凭据访问前注入从自身已解包
+ * 运行时加载 keyring 的 loader。未注入时（Desktop、Server、源码运行）行为不变。
+ * 已注入或已有密钥加载结果时返回 false 且不改变行为。
+ */
+export function setCredentialKeyringLoader(loader: () => Promise<KeyringModule>): boolean {
+  if (keyringModuleLoader || systemKeys.size > 0) return false;
+  keyringModuleLoader = loader;
+  return true;
+}
+
 function notifyKeyFailure(diagnostic: CredentialKeyFailureDiagnostic): void {
   try {
     keyFailureObserver?.({ ...diagnostic });
@@ -254,7 +271,7 @@ function systemKeyStore(filePath: string): CredentialKeyStore {
     // D-Bus 或 Secret Service 时，模块能加载，new AsyncEntry() 即抛错；load 不触发自动重置，
     // 已绑定 os 的目录一直无法再登录。修复：只有 import 失败标 load（打包回归，不重置）；
     // 构造失败保持原生错误，由 getKey 按所处阶段（read）标注，与读条目失败一样触发重置。
-    entry ??= import("@napi-rs/keyring")
+    entry ??= (keyringModuleLoader ?? defaultKeyringModuleLoader)()
       .catch((error) => {
         throw keyFailure("load", error);
       })

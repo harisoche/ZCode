@@ -16,6 +16,7 @@ export {
   prepareServerCredentialStorage,
   enablePrivateFileKeyFallback,
   observeCredentialKeyFailures,
+  setCredentialKeyringLoader,
   createLegacyCredentialCipher,
   migrateCredentialRecord,
   writeCredentialRecordLocked,

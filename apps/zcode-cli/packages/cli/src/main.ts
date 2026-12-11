@@ -77,6 +77,16 @@ async function main(): Promise<void> {
       process.exitCode = await runPluginHostCommand(context, argv.slice(1));
       return;
     }
+    // SEA 里裸模块名按 cwd 解析：不注入时只有在 ZCode 仓库等含 keyring 的目录下才能解密登录，
+    // 其他目录静默表现为“未登录 / No available models”。须早于首次凭据访问；插件宿主不读凭据，
+    // 且不能求值 @zcode/shared 入口，因此放在其分支之后并按需导入。
+    if ((await import("node:sea")).isSea()) {
+      const [{ setCredentialKeyringLoader }, { loadSeaKeyringModule }] = await Promise.all([
+        import("@zcode/shared/credential-security"),
+        import("./tui-runtime-loader.js"),
+      ]);
+      setCredentialKeyringLoader(loadSeaKeyringModule);
+    }
     if (argv[0] !== STORAGE_MIGRATION_COMMAND && !argv.includes("--prepare-storage")) {
       const { prepareCliProviderRuntimeEnv } = await import("./provider-runtime-env.js");
       Object.assign(

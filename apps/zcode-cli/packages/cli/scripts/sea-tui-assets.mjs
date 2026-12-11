@@ -23,6 +23,18 @@ export const opentuiNativePackageForTarget = (target) => {
   return `@mbears/opentui-core-${packagePlatform}-${arch}`;
 };
 
+const keyringPackageName = "@napi-rs/keyring";
+
+// @napi-rs/keyring 把原生绑定声明为 optionalDependencies，按 dependencies 递归的收集器会漏掉它：
+// SEA 里 import 能成功，但 new AsyncEntry() 加载不到 .node，凭据解密失败被静默吞掉，
+// CLI 表现为“No available models”。SEA 使用官方 Node（Linux glibc、Windows MSVC），据此选包。
+export const keyringNativePackageForTarget = (target) => {
+  const { arch, releasePlatform } = targetParts(target);
+  if (releasePlatform === "win") return `${keyringPackageName}-win32-${arch}-msvc`;
+  if (releasePlatform === "linux") return `${keyringPackageName}-linux-${arch}-gnu`;
+  return `${keyringPackageName}-${releasePlatform}-${arch}`;
+};
+
 export const collectSeaTuiAssets = async ({ root, stagingDirectory, target }) => {
   const workspacePackageDirectories = await discoverWorkspacePackageDirectories(root);
   const packageEntries = await runtimePackageNames({
@@ -203,6 +215,19 @@ const runtimePackageNames = async ({ root, target, workspacePackageDirectories }
           });
         }
       }
+    }
+    if (packageName === keyringPackageName) {
+      const nativePackageName = keyringNativePackageForTarget(target);
+      if (!packageJson.optionalDependencies?.[nativePackageName]) {
+        throw new Error(
+          `${keyringPackageName} no longer declares ${nativePackageName}; update keyringNativePackageForTarget.`,
+        );
+      }
+      queue.push({
+        fromAssetPath: assetPackagePath,
+        fromDirectory: packageDirectory,
+        packageName: nativePackageName,
+      });
     }
   }
 
